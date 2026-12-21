@@ -7,7 +7,7 @@
       "location" : "https://github.com/kasianov-mikhail/scout.git",
       "state" : {
         "branch" : "main",
-        "revision" : "06b3b6f517041d278fded6dda03b48ad9b1b6f3e"
+        "revision" : "312a88224dec90c1c7b9330bb8a432d6ffa96090"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/kasianov-mikhail/scout-db.git",
       "state" : {
-        "branch" : "main",
-        "revision" : "9c5251eb386bf519df10c4d23fee413cf17d5cb8"
+        "revision" : "122d1187131cba026c543d936ddd7b6e2d71b30f",
+        "version" : "0.5.4"
       }
     },
     {
@@ -35,15 +35,6 @@
       "state" : {
         "revision" : "087e8074afa97040c3b870c8664fe5482fb87cc4",
         "version" : "2.11.0"
-      }
-    },
-    {
-      "identity" : "swift-syntax",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swiftlang/swift-syntax.git",
-      "state" : {
-        "revision" : "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
-        "version" : "603.0.2"
       }
     }
   ],
