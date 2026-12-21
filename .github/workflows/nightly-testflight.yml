@@ -1,0 +1,27 @@
+name: Nightly TestFlight Check
+
+on:
+  schedule:
+    - cron: '45 0 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Deploy if main changed
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          deployed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow testflight.yml \
+            --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          if [ "$head" = "$deployed" ]; then
+            echo "The current main revision was already uploaded"
+            exit 0
+          fi
+          gh workflow run testflight.yml --repo "$GITHUB_REPOSITORY" --ref main
