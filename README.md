@@ -54,7 +54,6 @@ against your local copy instead of the remote dependency.
 ## Related
 
 - [scout](https://github.com/kasianov-mikhail/scout) — the logging and analytics framework
-- [scout-ip](https://github.com/kasianov-mikhail/scout-ip) — a companion app that generates real data
 
 ## License
 

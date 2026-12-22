@@ -15,8 +15,29 @@
       "layers" : [
         {
           "glass" : false,
+          "hidden-specializations" : [
+            {
+              "appearance" : "tinted",
+              "value" : true
+            }
+          ],
           "image-name" : "Scan.png",
           "name" : "Scan"
+        },
+        {
+          "glass" : false,
+          "hidden-specializations" : [
+            {
+              "appearance" : "light",
+              "value" : true
+            },
+            {
+              "appearance" : "dark",
+              "value" : true
+            }
+          ],
+          "image-name" : "Scan-Mono.png",
+          "name" : "Scan Mono"
         }
       ],
       "shadow" : {
