@@ -1,0 +1,134 @@
+//
+// Copyright 2026 Mikhail Kasianov
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+import Foundation
+
+struct Event: Decodable {
+    let workflowRun: Run
+}
+
+struct Run: Decodable {
+    let id: Int
+    let headSha: String
+    let headBranch: String
+    let runAttempt: Int
+    let conclusion: String?
+    let pullRequests: [Reference]
+
+    struct Reference: Decodable {
+        let number: Int
+    }
+}
+
+struct PullRequest: Decodable {
+    let state: String
+    let head: Branch
+    let base: Branch
+    let labels: [Label]
+
+    struct Label: Decodable {
+        let name: String
+    }
+
+    struct Branch: Decodable {
+        let sha: String
+        let ref: String
+        let repo: Repository?
+    }
+
+    struct Repository: Decodable {
+        let fullName: String
+    }
+}
+
+struct Jobs: Decodable {
+    let jobs: [Job]
+
+    struct Job: Decodable {
+        let id: Int
+        let conclusion: String?
+        let runnerName: String?
+        let steps: [Step]?
+
+        struct Step: Decodable {}
+    }
+
+    var retryCandidate: Job? {
+        let failures = jobs.filter { $0.conclusion != "success" && $0.conclusion != "skipped" }
+        guard failures.count == 1, let job = failures.first else {
+            return nil
+        }
+
+        // A missing hosted runner can leave a cancelled job in a failed run.
+        guard job.conclusion == "cancelled" || job.conclusion == "failure" else {
+            return nil
+        }
+        guard job.runnerName?.isEmpty != false, job.steps?.isEmpty == true else {
+            return nil
+        }
+        return job
+    }
+}
+
+func api(_ path: String, method: String = "GET") throws -> Data {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["gh", "api", "--method", method, path]
+    process.standardOutput = output
+    try process.run()
+
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+        exit(process.terminationStatus)
+    }
+    return data
+}
+
+func retryBuild() throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let repository = environment["GITHUB_REPOSITORY"], let path = environment["GITHUB_EVENT_PATH"] else {
+        throw CocoaError(.fileNoSuchFile)
+    }
+
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let event = try Data(contentsOf: URL(fileURLWithPath: path))
+    let run = try decoder.decode(Event.self, from: event).workflowRun
+    guard run.pullRequests.count == 1, let reference = run.pullRequests.first else {
+        return
+    }
+
+    let repo = "repos/\(repository)"
+    let endpoint = "\(repo)/actions/runs/\(run.id)"
+    let jobs = try decoder.decode(Jobs.self, from: api("\(endpoint)/attempts/1/jobs"))
+    guard let job = jobs.retryCandidate else {
+        return
+    }
+
+    let pr = try decoder.decode(PullRequest.self, from: api("\(repo)/pulls/\(reference.number)"))
+    guard pr.state == "open", pr.base.ref == "main", pr.head.repo?.fullName == repository else {
+        return
+    }
+    guard pr.head.sha == run.headSha, pr.head.ref == run.headBranch else {
+        return
+    }
+    guard pr.labels.contains(where: { $0.name == "ci:managed" }) else {
+        return
+    }
+
+    let current = try decoder.decode(Run.self, from: api(endpoint))
+    guard current.runAttempt == 1, current.conclusion == "failure" else {
+        return
+    }
+
+    print("Retrying job \(job.id) for PR #\(reference.number).")
+    _ = try api("\(repo)/actions/jobs/\(job.id)/rerun", method: "POST")
+}
+
+try retryBuild()
