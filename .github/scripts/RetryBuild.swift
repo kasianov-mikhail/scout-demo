@@ -16,6 +16,7 @@ struct Runs: Decodable {
 }
 
 struct Run: Decodable {
+    let event: String
     let workflowId: Int
     let id: Int
     let headSha: String
@@ -26,6 +27,37 @@ struct Run: Decodable {
 
     struct Reference: Decodable {
         let number: Int
+    }
+
+    func matchesHead(in repository: String, decoder: JSONDecoder) throws -> Bool {
+        switch event {
+        case "push":
+            guard headBranch == "main" else {
+                return false
+            }
+
+            let data = try api("repos/\(repository)/git/ref/heads/main")
+            return try decoder.decode(GitRef.self, from: data).object.sha == headSha
+        case "pull_request":
+            guard pullRequests.count == 1, let reference = pullRequests.first else {
+                return false
+            }
+
+            let data = try api("repos/\(repository)/pulls/\(reference.number)")
+            let pr = try decoder.decode(PullRequest.self, from: data)
+            return pr.state == "open" && pr.head.repo?.fullName == repository
+                && pr.head.sha == headSha && pr.head.ref == headBranch
+        default:
+            return false
+        }
+    }
+}
+
+struct GitRef: Decodable {
+    let object: Object
+
+    struct Object: Decodable {
+        let sha: String
     }
 }
 
@@ -101,7 +133,7 @@ func retryBuild() throws {
     decoder.keyDecodingStrategy = .convertFromSnakeCase
     let event = try Data(contentsOf: URL(fileURLWithPath: path))
     let run = try decoder.decode(Event.self, from: event).workflowRun
-    guard run.pullRequests.count == 1, let reference = run.pullRequests.first else {
+    guard run.conclusion == "failure" else {
         return
     }
 
@@ -135,16 +167,12 @@ func retryBuild() throws {
         }
     }
 
-    let pr = try decoder.decode(PullRequest.self, from: api("\(repo)/pulls/\(reference.number)"))
-    guard pr.state == "open", pr.head.repo?.fullName == repository else {
-        return
-    }
-    guard pr.head.sha == run.headSha, pr.head.ref == run.headBranch else {
+    guard try run.matchesHead(in: repository, decoder: decoder) else {
         return
     }
 
     let workflow = "\(repo)/actions/workflows/\(run.workflowId)"
-    let recent = try api("\(workflow)/runs?event=pull_request&head_sha=\(run.headSha)&per_page=100")
+    let recent = try api("\(workflow)/runs?event=\(run.event)&head_sha=\(run.headSha)&per_page=100")
     let runs = try decoder.decode(Runs.self, from: recent).workflowRuns
     guard let current = runs.first(where: { $0.headBranch == run.headBranch }), current.id == run.id else {
         return
@@ -154,7 +182,7 @@ func retryBuild() throws {
     }
 
     let retry = failures.count == 1 ? "\(repo)/actions/jobs/\(first.id)/rerun" : "\(endpoint)/rerun-failed-jobs"
-    print("Retrying \(failures.count) unassigned jobs for PR #\(reference.number).")
+    print("Retrying \(failures.count) unassigned jobs for run \(run.id).")
     _ = try api(retry, method: "POST")
 }
 

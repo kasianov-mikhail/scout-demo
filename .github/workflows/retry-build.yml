@@ -1,4 +1,4 @@
-name: Retry unassigned PR jobs
+name: Retry unassigned CI jobs
 
 on:
   workflow_run:
@@ -10,7 +10,8 @@ permissions: {}
 jobs:
   retry:
     if: >-
-      github.event.workflow_run.event == 'pull_request'
+      (github.event.workflow_run.event == 'pull_request'
+      || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
       && github.event.workflow_run.conclusion == 'failure'
       && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
