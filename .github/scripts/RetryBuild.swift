@@ -63,22 +63,12 @@ struct Jobs: Decodable {
         let steps: [Step]?
 
         struct Step: Decodable {}
-    }
-
-    var retryCandidate: Job? {
-        let failures = jobs.filter { $0.conclusion != "success" && $0.conclusion != "skipped" }
-        guard failures.count == 1, let job = failures.first else {
-            return nil
-        }
 
         // A missing hosted runner can leave a cancelled job in a failed run.
-        guard job.conclusion == "cancelled" || job.conclusion == "failure" else {
-            return nil
+        var unassigned: Bool {
+            let failed = conclusion == "cancelled" || conclusion == "failure"
+            return failed && runnerName?.isEmpty != false && steps?.isEmpty == true
         }
-        guard job.runnerName?.isEmpty != false, job.steps?.isEmpty == true else {
-            return nil
-        }
-        return job
     }
 }
 
@@ -114,14 +104,18 @@ func retryBuild() throws {
 
     let repo = "repos/\(repository)"
     let endpoint = "\(repo)/actions/runs/\(run.id)"
-    let jobs = try decoder.decode(Jobs.self, from: api("\(endpoint)/attempts/\(run.runAttempt)/jobs"))
-    guard let job = jobs.retryCandidate else {
+    let response = try api("\(endpoint)/attempts/\(run.runAttempt)/jobs")
+    let jobs = try decoder.decode(Jobs.self, from: response).jobs
+    let failures = jobs.filter { $0.conclusion != "success" && $0.conclusion != "skipped" }
+    guard let first = failures.first, failures.allSatisfy(\.unassigned) else {
         return
     }
 
-    let annotations = try api("\(repo)/check-runs/\(job.id)/annotations")
-    guard try decoder.decode([Annotation].self, from: annotations).contains(where: \.missingRunner) else {
-        return
+    for job in failures {
+        let annotations = try api("\(repo)/check-runs/\(job.id)/annotations")
+        guard try decoder.decode([Annotation].self, from: annotations).contains(where: \.missingRunner) else {
+            return
+        }
     }
 
     let pr = try decoder.decode(PullRequest.self, from: api("\(repo)/pulls/\(reference.number)"))
@@ -140,8 +134,9 @@ func retryBuild() throws {
         return
     }
 
-    print("Retrying job \(job.id) for PR #\(reference.number).")
-    _ = try api("\(repo)/actions/jobs/\(job.id)/rerun", method: "POST")
+    let retry = failures.count == 1 ? "\(repo)/actions/jobs/\(first.id)/rerun" : "\(endpoint)/rerun-failed-jobs"
+    print("Retrying \(failures.count) unassigned jobs for PR #\(reference.number).")
+    _ = try api(retry, method: "POST")
 }
 
 try retryBuild()
