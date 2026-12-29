@@ -134,5 +134,5 @@ jobs:
           git add -- "$LOCKFILE"
           git commit -m "$title"
           git push origin "$branch"
-          gh pr create --title "$title" --body-file "$body" --head "$branch" --base main
+          gh pr create --title "$title" --body-file "$body" --head "$branch" --base main --label ci:managed
           gh pr merge "$branch" --auto --squash --delete-branch
