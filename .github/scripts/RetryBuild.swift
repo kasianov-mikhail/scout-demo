@@ -45,6 +45,14 @@ struct PullRequest: Decodable {
     }
 }
 
+struct Annotation: Decodable {
+    let message: String
+
+    var missingRunner: Bool {
+        message.contains("The job was not acquired by Runner of type hosted")
+    }
+}
+
 struct Jobs: Decodable {
     let jobs: [Job]
 
@@ -106,8 +114,13 @@ func retryBuild() throws {
 
     let repo = "repos/\(repository)"
     let endpoint = "\(repo)/actions/runs/\(run.id)"
-    let jobs = try decoder.decode(Jobs.self, from: api("\(endpoint)/attempts/1/jobs"))
+    let jobs = try decoder.decode(Jobs.self, from: api("\(endpoint)/attempts/\(run.runAttempt)/jobs"))
     guard let job = jobs.retryCandidate else {
+        return
+    }
+
+    let annotations = try api("\(repo)/check-runs/\(job.id)/annotations")
+    guard try decoder.decode([Annotation].self, from: annotations).contains(where: \.missingRunner) else {
         return
     }
 
@@ -123,7 +136,7 @@ func retryBuild() throws {
     }
 
     let current = try decoder.decode(Run.self, from: api(endpoint))
-    guard current.runAttempt == 1, current.conclusion == "failure" else {
+    guard current.runAttempt == run.runAttempt, current.conclusion == "failure" else {
         return
     }
 
