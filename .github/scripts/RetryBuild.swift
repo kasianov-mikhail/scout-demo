@@ -11,7 +11,12 @@ struct Event: Decodable {
     let workflowRun: Run
 }
 
+struct Runs: Decodable {
+    let workflowRuns: [Run]
+}
+
 struct Run: Decodable {
+    let workflowId: Int
     let id: Int
     let headSha: String
     let headBranch: String
@@ -27,12 +32,6 @@ struct Run: Decodable {
 struct PullRequest: Decodable {
     let state: String
     let head: Branch
-    let base: Branch
-    let labels: [Label]
-
-    struct Label: Decodable {
-        let name: String
-    }
 
     struct Branch: Decodable {
         let sha: String
@@ -54,15 +53,19 @@ struct Annotation: Decodable {
 }
 
 struct Jobs: Decodable {
+    let totalCount: Int
     let jobs: [Job]
 
     struct Job: Decodable {
         let id: Int
         let conclusion: String?
         let runnerName: String?
+        let name: String
         let steps: [Step]?
 
-        struct Step: Decodable {}
+        struct Step: Decodable {
+            let name: String?
+        }
 
         // A missing hosted runner can leave a cancelled job in a failed run.
         var unassigned: Bool {
@@ -104,9 +107,23 @@ func retryBuild() throws {
 
     let repo = "repos/\(repository)"
     let endpoint = "\(repo)/actions/runs/\(run.id)"
-    let response = try api("\(endpoint)/attempts/\(run.runAttempt)/jobs")
-    let jobs = try decoder.decode(Jobs.self, from: response).jobs
-    let failures = jobs.filter { $0.conclusion != "success" && $0.conclusion != "skipped" }
+    let response = try api("\(endpoint)/attempts/\(run.runAttempt)/jobs?per_page=100")
+    let page = try decoder.decode(Jobs.self, from: response)
+    guard page.totalCount == page.jobs.count else {
+        throw CocoaError(.fileReadCorruptFile)
+    }
+
+    let failures = page.jobs.filter { job in
+        if ["success", "skipped", "neutral"].contains(job.conclusion) {
+            return false
+        }
+
+        // Verdict jobs report upstream failures and run again with their dependencies.
+        let gates = ["tests-gate", "api-gate", "contract-gate"]
+        let lintGate = job.name == "lint" && job.steps?.contains { $0.name == "Require the check to pass" } == true
+        let verdict = lintGate || gates.contains(job.name) || job.name.hasSuffix(" / verdict")
+        return job.unassigned || repository != "kasianov-mikhail/scout" || !verdict
+    }
     guard let first = failures.first, failures.allSatisfy(\.unassigned) else {
         return
     }
@@ -119,17 +136,19 @@ func retryBuild() throws {
     }
 
     let pr = try decoder.decode(PullRequest.self, from: api("\(repo)/pulls/\(reference.number)"))
-    guard pr.state == "open", pr.base.ref == "main", pr.head.repo?.fullName == repository else {
+    guard pr.state == "open", pr.head.repo?.fullName == repository else {
         return
     }
     guard pr.head.sha == run.headSha, pr.head.ref == run.headBranch else {
         return
     }
-    guard pr.labels.contains(where: { $0.name == "ci:managed" }) else {
+
+    let workflow = "\(repo)/actions/workflows/\(run.workflowId)"
+    let recent = try api("\(workflow)/runs?event=pull_request&head_sha=\(run.headSha)&per_page=100")
+    let runs = try decoder.decode(Runs.self, from: recent).workflowRuns
+    guard let current = runs.first(where: { $0.headBranch == run.headBranch }), current.id == run.id else {
         return
     }
-
-    let current = try decoder.decode(Run.self, from: api(endpoint))
     guard current.runAttempt == run.runAttempt, current.conclusion == "failure" else {
         return
     }
