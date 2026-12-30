@@ -2,7 +2,7 @@ name: Retry unassigned CI jobs
 
 on:
   workflow_run:
-    workflows: [Build]
+    workflows: [Build, Update Scout, TestFlight]
     types: [completed]
 
 permissions: {}
@@ -11,7 +11,8 @@ jobs:
   retry:
     if: >-
       (github.event.workflow_run.event == 'pull_request'
-      || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
+      || (github.event.workflow_run.head_branch == 'main'
+      && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
       && github.event.workflow_run.conclusion == 'failure'
       && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
@@ -26,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Retry a build that never acquired a runner
+      - name: Retry jobs that never acquired a runner
         env:
           GH_TOKEN: ${{ github.token }}
         run: swift .github/scripts/RetryBuild.swift
