@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: macos-26
+    runs-on: ${{ github.run_attempt > 1 && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 5
 
     steps:
@@ -22,7 +22,7 @@ jobs:
 
   build:
     name: ${{ matrix.device }} (iOS ${{ matrix.ios }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry-os || matrix.os }}
     timeout-minutes: 15
 
     strategy:
@@ -31,6 +31,7 @@ jobs:
         include:
           # The app targets iOS 26, so there is no older leg to build against.
           - os: macos-26
+            retry-os: macos-26-intel
             device: iPhone 17
             ios: 26
 
