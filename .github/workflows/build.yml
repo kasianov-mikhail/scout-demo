@@ -23,7 +23,7 @@ jobs:
   build:
     name: ${{ matrix.device }} (iOS ${{ matrix.ios }})
     runs-on: ${{ github.run_attempt > 1 && matrix.retry-os || matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.run_attempt > 1 && 45 || 15 }}
 
     strategy:
       fail-fast: false
