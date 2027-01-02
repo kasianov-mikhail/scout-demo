@@ -44,20 +44,37 @@ jobs:
           runs=$(gh run list --repo "$SCOUT" --workflow ci.yml --branch main --event push \
             --status success --limit 20 --json databaseId,headSha \
             --jq '.[] | "\(.databaseId) \(.headSha)"')
+          pinned=$(jq -er '.pins[] | select(.identity == "scout") | .state.revision' "$LOCKFILE")
           while read -r run revision; do
             [ -n "$run" ] || continue
-            conclusions=$(gh api --paginate "repos/$SCOUT/actions/runs/$run/jobs" \
-              --jq '.jobs[] | select(.name | startswith("test-ios-")) | .conclusion')
-            if grep -qx success <<< "$conclusions" && ! grep -qvx success <<< "$conclusions"; then
-              pinned=$(jq -er '.pins[] | select(.identity == "scout") | .state.revision' "$LOCKFILE")
-              status=$(gh api "repos/$SCOUT/compare/$pinned...$revision" --jq .status)
-              if [ "$status" = ahead ]; then
-                echo "revision=$revision" >> "$GITHUB_OUTPUT"
-              fi
-              exit 0
+            evidence=$(gh api --paginate "repos/$SCOUT/actions/runs/$run/jobs?per_page=100" --jq '
+              .jobs[] |
+              if .name == "tests-gate" and .conclusion == "success" then "gate"
+              elif (.name | test("^tests / test-ios-[^/]+ / (first|second|third)$"))
+                and .conclusion != null and .conclusion != "skipped" then "ios"
+              else empty end')
+            if ! grep -Fxq gate <<< "$evidence" || ! grep -Fxq ios <<< "$evidence"; then
+              echo "Skipping Scout $revision (CI run $run): no passing tests-gate with an iOS attempt"
+              continue
             fi
+
+            status=$(gh api "repos/$SCOUT/compare/$pinned...$revision" --jq .status)
+            case "$status" in
+              ahead)
+                echo "Selected Scout $revision from CI run $run"
+                echo "revision=$revision" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              identical)
+                echo "Scout is already pinned to $revision"
+                exit 0
+                ;;
+              *)
+                echo "Skipping Scout $revision (CI run $run): compare status is $status"
+                ;;
+            esac
           done <<< "$runs"
-          echo "No recent Scout run with a passing iOS matrix"
+          echo "No newer Scout revision with passing iOS tests"
 
   update:
     needs: check
